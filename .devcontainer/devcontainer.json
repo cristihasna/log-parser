@@ -1,0 +1,20 @@
+{
+  "name": "log-parser",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "dev",
+  "workspaceFolder": "${localWorkspaceFolder}",
+  "initializeCommand": "bash .devcontainer/host-prepare.sh",
+  "remoteUser": "node",
+  // No forwardPorts: this project has no local server, only sshd (published by docker-compose.yml) for herdr.
+  "postCreateCommand": "bash .devcontainer/postCreate.sh",
+  // Every start: link entries added to the host's ~/.claude since the last start, refresh the git identity.
+  "postStartCommand": {
+    "claude": "bash .devcontainer/link-claude.sh",
+    "git": "bash .devcontainer/git-identity.sh"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": ["anthropic.claude-code", "esbenp.prettier-vscode", "orta.vscode-jest"]
+    }
+  }
+}

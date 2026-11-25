@@ -1,0 +1,75 @@
+# Variables come from .devcontainer/.env, generated on the host by host-prepare.sh before every start.
+# Fixed project name, so the devcontainer CLI (up.sh, VS Code) and down.sh always address the same,
+# single container for this repo.
+name: log-parser
+services:
+  dev:
+    image: log-parser-devcontainer
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # Starts sshd (for the host's herdr, see up.sh), then idles. Host key and authorized keys come from
+    # the host-prepare.sh snapshot; they are copied so sshd's strict permission checks pass.
+    command:
+      - bash
+      - -c
+      - |
+        install -m600 /host-ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key
+        install -m644 /host-ssh/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ed25519_key.pub
+        install -m644 /host-ssh/authorized_keys /etc/ssh/authorized_keys_node
+        cat > /etc/ssh/sshd_config.d/devcontainer.conf <<CONF
+        HostKey /etc/ssh/ssh_host_ed25519_key
+        AuthorizedKeysFile /etc/ssh/authorized_keys_node
+        AllowUsers node
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+        PermitRootLogin no
+        # ssh sessions do not inherit the container environment; panes started by herdr need these.
+        SetEnv HOST_CLAUDE_DIR=$$HOST_CLAUDE_DIR WORKTREES_DIR=$$WORKTREES_DIR DISABLE_AUTO_UPDATE=true DISABLE_UPDATE_PROMPT=true
+        CONF
+        /usr/sbin/sshd
+        exec sleep infinity
+    # GIT_USER_NAME / GIT_USER_EMAIL: host git identity, applied by git-identity.sh (herdr/SSH sessions don't
+    # get the host ~/.gitconfig). Separate from .env because names contain spaces, see host-prepare.sh.
+    env_file: git.env
+    environment:
+      # Host ~/.claude, mounted at its host path. Not used as CLAUDE_CONFIG_DIR: Claude uses the
+      # container-local ~/.claude (own login), and link-claude.sh symlinks the shared entries into it.
+      HOST_CLAUDE_DIR: ${CLAUDE_DIR}
+      WORKTREES_DIR: ${WORKTREES_DIR}
+      # Host-config oh-my-zsh is a snapshot; don't let it try to self-update.
+      DISABLE_AUTO_UPDATE: "true"
+      DISABLE_UPDATE_PROMPT: "true"
+      # whatsapp-web.js / puppeteer use the apt-installed Chromium (see Dockerfile) instead of downloading one.
+      PUPPETEER_EXECUTABLE_PATH: /usr/bin/chromium
+      PUPPETEER_SKIP_DOWNLOAD: "true"
+    ports:
+      # sshd for the host's herdr. Port is derived from the repo path, so it is stable per clone.
+      # (No app port: this is a CLI/script project, tested with Jest, and has no local server.)
+      - 127.0.0.1:${SSH_PORT}:22
+    volumes:
+      # Main checkout (and its .git) at its host path, so `git worktree` metadata stays valid on both
+      # sides and Claude's per-project history is keyed the same as on the host.
+      - ${WORKSPACE_DIR}:${WORKSPACE_DIR}
+      # Git hooks are code the HOST runs on its next commit/checkout/etc., and .git is shared with the host.
+      # Read-only, so nothing in the container can plant one. (.git/config stays writable: git needs it, but
+      # note that aliases / core.fsmonitor set there would also run on the host.)
+      - ${WORKSPACE_DIR}/.git/hooks:${WORKSPACE_DIR}/.git/hooks:ro
+      # Same absolute path as on the host: settings.json and plugin metadata contain absolute host paths
+      # (hooks, plugin install paths). READ-ONLY: the host's hooks and settings are code the host's Claude
+      # runs, so the container must not be able to change them. link-claude.sh links/copies from here.
+      - ${CLAUDE_DIR}:${CLAUDE_DIR}:ro
+      # Only this repo's worktrees, not ~/.herdr/worktrees as a whole (that holds every project's worktrees).
+      # Same path on the host, so they persist and host git sees them (their metadata is in the shared .git).
+      - ${WORKTREES_REPO_DIR}:${WORKTREES_REPO_DIR}
+      # Snapshot of host zsh config; empty when the host has none.
+      - ${SHELL_STASH}:/home/node/.host-shell
+      # sshd host key (kept on the host, so it survives container rebuilds and known_hosts never churns)
+      # and authorized keys.
+      - ${SSH_STASH}:/host-ssh:ro
+      # Linux-native node_modules for the main checkout (the Node project is at the repo root). Worktrees under
+      # WORKTREES_DIR run `npm ci` themselves.
+      - node_modules:${WORKSPACE_DIR}/node_modules
+
+volumes:
+  node_modules:
